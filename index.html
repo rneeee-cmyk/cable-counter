@@ -102,7 +102,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px
     </div>
   </div>
   <div class="card">
-    <div class="toolbar"><button class="secondary" onclick="exportReport()">匯出當日 Excel</button><button class="secondary" onclick="exportReport(true)">匯出全部日期 Excel</button><button class="secondary" onclick="exportCurrentCsv()">匯出 CSV 明細</button></div>
+    <div class="toolbar"><button class="secondary" onclick="runExport(()=>exportReport())">匯出當日 Excel</button><button class="secondary" onclick="runExport(()=>exportReport(true))">匯出全部日期 Excel</button><button class="secondary" onclick="runExport(()=>exportCurrentCsv())">匯出 CSV 明細</button></div>
     <div class="note" style="margin-top:10px">歷史與 Excel 都直接讀取同一份「本次明細」，不再各存一份數字；差異固定為「清點數量 − 總數量」。</div>
     
   </div>
@@ -111,7 +111,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px
 <section id="tab-history" class="tab">
   <div class="card">
     <div class="step">歷史紀錄</div>
-    <button class="secondary" onclick="exportReport(true)" style="margin-bottom:10px">匯出全部日期 Excel</button>
+    <button class="secondary" onclick="runExport(()=>exportReport(true))" style="margin-bottom:10px">匯出全部日期 Excel</button>
     <div class="muted" style="margin-bottom:10px">包含所有已保存的清點日期，每個日期各一張工作表。</div>
     <div class="muted" style="margin-bottom:8px">有清點資料的日期會直接列在下方，最近一次排最前面。</div>
     <div id="historyDateBtns" class="btn-grid" style="margin-bottom:12px"></div>
@@ -141,14 +141,20 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{border-bottom:1px
     </div>
     <div id="localPersonList" style="margin-top:10px"></div>
   </div>
-  <div class="card"><div class="step">備份</div><div class="toolbar"><button class="secondary" onclick="backupJson()">匯出備份</button><button class="secondary" onclick="document.getElementById('restoreFile').click()">匯入備份</button></div><input id="restoreFile" type="file" accept=".json" class="hidden" onchange="restoreJson(event)"></div>
+  <div class="card"><div class="step">備份</div><div class="muted">匯出診斷版 D1</div><button class="secondary" onclick="showBackupText()">顯示／複製備份文字</button> <div class="toolbar"><button class="secondary" onclick="runExport(()=>backupJson())">匯出備份</button><button class="secondary" onclick="document.getElementById('restoreFile').click()">匯入備份</button></div><input id="restoreFile" type="file" accept=".json" class="hidden" onchange="restoreJson(event)"></div>
   <div class="card">
     <div class="step">重置清點紀錄</div>
     <div class="muted" style="margin-bottom:8px">只清除本機清點明細與歷史，不會刪除本機自訂地點／人員，也不會更改 Cable / 人員主檔。</div>
     <button class="danger" style="width:100%" onclick="resetCountingRecords()">清除所有清點紀錄</button>
   </div>
 </section>
-</main>
+<div id="exportDiag" class="card hidden" style="position:fixed;bottom:60px;left:8px;right:8px;z-index:90;max-height:65vh;overflow:auto">
+<div class="step">匯出診斷 D1 <button onclick="document.getElementById('exportDiag').classList.add('hidden')">關閉</button></div>
+<pre id="exportLog" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px"></pre>
+<div id="exportLink"></div>
+<textarea id="backupText" class="hidden" readonly style="width:100%;height:120px;font-size:16px"></textarea>
+<button id="copyBackupBtn" class="hidden" onclick="copyBackupText()">複製備份文字</button>
+</div></main>
 
 <div id="peopleModal" class="modal hidden"><div class="modal-panel"><div class="modal-head"><div class="step" style="margin:0">選擇人員</div><button class="secondary" onclick="closePeopleModal()">關閉</button></div><div id="peopleBtns" class="people-grid"></div></div></div>
 
@@ -682,28 +688,41 @@ function deleteLocalPerson(i){
 // CSV / Excel / JSON 匯出匯入
 // ================================================================
 function csvCell(v){v=String(v??"");return /[",\n]/.test(v)?`"${v.replace(/"/g,'""')}"`:v}
-async function download(name,text,type){
-  try{
-    const blob=new Blob([text],{type});
-    const mobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
-    if(mobile && typeof navigator.share==="function" && typeof navigator.canShare==="function" && typeof File==="function"){
-      const file=new File([blob],name,{type:blob.type});
-      const payload={files:[file]};
-      let supported=false;
-      try{supported=navigator.canShare(payload)}catch(e){}
-      if(supported){
-        try{await navigator.share(payload);return}
-        catch(err){if(err.name==="AbortError")return;console.warn("分享失敗，改用下載",err)}
-      }
-    }
-    const url=URL.createObjectURL(blob);
-    const a=document.createElement("a");
-    a.href=url;a.download=name;
-    a.style.display="none";
-    document.body.appendChild(a);
-    try{a.click()}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
-  }catch(err){console.error(err);alert("匯出失敗，請保留目前網頁與清點資料，勿清除瀏覽器資料。")}
+function diag(message,reset=false){
+  const panel=document.getElementById("exportDiag"),log=document.getElementById("exportLog");
+  if(reset){log.textContent="";document.getElementById("exportLink").textContent="";document.getElementById("backupText").classList.add("hidden");document.getElementById("copyBackupBtn").classList.add("hidden")}
+  panel.classList.remove("hidden");log.textContent+=message+"\n";
 }
+let exportUrl=null;
+function showBackupText(){
+  diag("備份文字（目前類型："+cableType+"）",true);
+  try{const t=document.getElementById("backupText");t.value=JSON.stringify({...state,cableType},null,2);t.classList.remove("hidden");document.getElementById("copyBackupBtn").classList.remove("hidden");diag("可長按文字框全選複製；請保存在可信任的位置。")}
+  catch(e){diag(String(e))}
+}
+async function copyBackupText(){
+  const t=document.getElementById("backupText");
+  try{await navigator.clipboard.writeText(t.value);diag("已複製備份文字")}
+  catch(e){t.focus();t.select();diag("自動複製失敗，請長按全選複製："+String(e))}
+}
+function download(name,text,type){
+  diag("檔案："+name,true);
+  try{
+    const blob=new Blob([text],{type});diag("Blob："+blob.size+" bytes");
+    if(exportUrl)URL.revokeObjectURL(exportUrl);
+    exportUrl=URL.createObjectURL(blob);
+    const a=document.createElement("a");a.href=exportUrl;a.download=name;a.textContent="手動點此下載檔案";a.style.display="block";
+    const box=document.getElementById("exportLink");box.appendChild(a);
+    diag("下載連結已建立；secureContext="+window.isSecureContext);
+    if(typeof navigator.share==="function" && typeof File==="function"){
+      const file=new File([blob],name,{type});const payload={files:[file]};
+      let supported=false;try{supported=typeof navigator.canShare==="function"&&navigator.canShare(payload)}catch(e){diag("canShare："+String(e))}
+      diag("canShare(files)："+supported);
+      if(supported){const btn=document.createElement("button");btn.textContent="開啟手機分享選單";btn.onclick=async()=>{try{diag("呼叫 share");await navigator.share(payload);diag("分享完成")}catch(e){diag("分享結果："+e.name+" "+e.message)}};box.appendChild(btn)}
+    }else diag("瀏覽器未提供檔案分享 API");
+    a.click();diag("已觸發下載；若無反應，請手動點上方連結或分享按鈕。");
+  }catch(e){diag("匯出錯誤："+e.name+" "+e.message)}
+}
+function runExport(fn){diag("匯出按鈕已觸發",true);try{fn()}catch(e){diag("產生檔案失敗："+e.name+" "+e.message)}}
 function exportCurrentCsv(){const r=[["清點日期","地點","人員","線材規格","米數","數量"],...entries().map(x=>[activeDate,x.loc,x.person||"未指定",x.spec,x.meter,x.qty])];download(`${cableType==="mipi"?"MIPI":"網路線"}_本次清點明細_${activeDate}.csv`,"\ufeff"+r.map(x=>x.map(csvCell).join(",")).join("\r\n"),"text/csv;charset=utf-8")}
 function xlsxCol(n){
   let s="";
