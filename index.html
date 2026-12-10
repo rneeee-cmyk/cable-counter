@@ -682,7 +682,28 @@ function deleteLocalPerson(i){
 // CSV / Excel / JSON 匯出匯入
 // ================================================================
 function csvCell(v){v=String(v??"");return /[",\n]/.test(v)?`"${v.replace(/"/g,'""')}"`:v}
-function download(name,text,type){const b=new Blob([text],{type});const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+async function download(name,text,type){
+  try{
+    const blob=new Blob([text],{type});
+    const mobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+    if(mobile && typeof navigator.share==="function" && typeof navigator.canShare==="function" && typeof File==="function"){
+      const file=new File([blob],name,{type:blob.type});
+      const payload={files:[file]};
+      let supported=false;
+      try{supported=navigator.canShare(payload)}catch(e){}
+      if(supported){
+        try{await navigator.share(payload);return}
+        catch(err){if(err.name==="AbortError")return;console.warn("分享失敗，改用下載",err)}
+      }
+    }
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement("a");
+    a.href=url;a.download=name;
+    a.style.display="none";
+    document.body.appendChild(a);
+    try{a.click()}finally{a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
+  }catch(err){console.error(err);alert("匯出失敗，請保留目前網頁與清點資料，勿清除瀏覽器資料。")}
+}
 function exportCurrentCsv(){const r=[["清點日期","地點","人員","線材規格","米數","數量"],...entries().map(x=>[activeDate,x.loc,x.person||"未指定",x.spec,x.meter,x.qty])];download(`${cableType==="mipi"?"MIPI":"網路線"}_本次清點明細_${activeDate}.csv`,"\ufeff"+r.map(x=>x.map(csvCell).join(",")).join("\r\n"),"text/csv;charset=utf-8")}
 function xlsxCol(n){
   let s="";
